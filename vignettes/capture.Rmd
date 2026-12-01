@@ -94,7 +94,8 @@ These follow from capture working on the expression as written:
 
 ## Reporting a capture problem
 
-Capture rewrites your expression, so it can get a case wrong. If an
+`vignette("troubleshooting")` maps common errors and symptoms to their
+causes. Capture rewrites your expression, so it can get a case wrong. If an
 expression works in a plain `reactive()` but fails or behaves differently in
 `reactiveAsync()`, please open an
 [issue](https://github.com/dawiegriesel/shinyasync/issues) with the

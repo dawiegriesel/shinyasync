@@ -84,6 +84,7 @@ Change the predictor while a fit is running: the run on the old predictor is can
 - [Get started](https://dawiegriesel.github.io/shinyasync/articles/shinyasync.html): spinners, buttons and cancel, debounced input, side effects, background refresh, fan-out, chained async reactives and modules.
 - [How dependency capture works](https://dawiegriesel.github.io/shinyasync/articles/capture.html): what an async expression can contain, and how `print()` shows what it ships.
 - [Deployment and the daemon pool](https://dawiegriesel.github.io/shinyasync/articles/deployment.html): sizing the pool, multi-process servers, monitoring and preloading the workers.
+- [Troubleshooting](https://dawiegriesel.github.io/shinyasync/articles/troubleshooting.html): common errors and symptoms, their causes and fixes.
 - [Testing async reactives](https://dawiegriesel.github.io/shinyasync/articles/testing.html) with `shiny::testServer()`.
 - [ExtendedTask and shinyasync side by side](https://dawiegriesel.github.io/shinyasync/articles/extendedtask.html): one app written both ways.
 - [shinyasync-example](https://github.com/dawiegriesel/shinyasync-example): a surf forecast dashboard that uses every primitive in the package.
