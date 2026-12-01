@@ -1,0 +1,215 @@
+---
+title: "Troubleshooting"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Troubleshooting}
+  %\VignetteEngine{knitr::rmarkdown_notangle}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = FALSE)
+```
+
+Most problems with an async reactive come from one of two places: what
+dependency capture sent to the worker, or when the task runs. This article
+starts with the tool for the first, `print()`, and then maps symptoms to
+causes and fixes.
+
+## Read the split first
+
+`print()` on an async reactive shows what capture did with the expression,
+without running it:
+
+```{r}
+slopes <- reactiveAsync(
+  replicate(input$B, slope(mtcars[sample(nrow(mtcars), replace = TRUE), ], input$x))
+)
+print(slopes)
+```
+
+Each line answers a question:
+
+- **`session`**: the reads and calls evaluated on the session thread. Every
+  entry is a dependency. A read you expected here but cannot find was not
+  recognised, and the worker will look for it instead.
+- **`shipped`**: the objects and functions serialized with every task, and
+  the packages attached on the worker. A large object here is sent on every
+  run.
+- **`resident`**: names preloaded on the workers with
+  `pool_async(everywhere = )`, which are not shipped.
+- **`missing`**: functions the session could not find. Each one will fail on
+  the worker.
+- **`worker`**: the expression the worker evaluates, with session reads
+  replaced by placeholders.
+
+To see the same thing for every async reactive as the app runs, turn on
+`shiny::devmode()`: each one prints itself on its first run, and each
+`mirai_async()` call site the first time it runs in a session.
+
+## Errors
+
+### "could not find function"
+
+The worker could not find a function that the expression or a helper it
+ships calls. On the first run the session also warns:
+
+```
+`GET()` is not defined in the session, so it cannot be sent to the worker.
+Attach its package with library() in the session, or call it as pkg::GET().
+```
+
+**Cause.** Capture finds a function on the worker through the session: a
+package function is sent as "attach this package" only if the package is
+attached in the session, and a user-defined function is shipped only if the
+session can find it when the task starts.
+
+**Fix.** Call `library()` for the package at the top of `app.R`, or write
+`httr::GET()`. Check that the helper is defined before the server runs, not
+inside an `if` or in a file that is sourced later. `print()` lists the name
+on its `missing` line until it resolves.
+
+A function that only exists inside a data mask, such as `n()` in
+`dplyr::summarise()` with dplyr not attached, triggers the same warning
+although it works. Attaching the package silences it.
+
+### "is a reactive object that shinyasync could not resolve"
+
+```
+`input` is a reactive object that shinyasync could not resolve before
+sending the task to a worker.
+```
+
+**Cause.** A reactive was read somewhere capture cannot see: inside a helper
+function (`f <- function() input$x`), or with a computed name
+(`input[[paste0("x", i)]]`). Reactive objects cannot be sent to a worker.
+
+**Fix.** Read the value in the expression itself, where capture hoists it,
+or read it in a plain `reactive()` first and call that:
+
+```{r}
+chosen <- reactive(input[[paste0("x", input$i)]])
+result <- reactiveAsync(fit(chosen()))
+```
+
+`globals = list(x = value)` also works for a value that is not reactive.
+
+### "was not preloaded on this worker"
+
+```
+`sales` was not preloaded on this worker. A daemon that connects after
+pool_async() ran does not receive its `everywhere` expression.
+```
+
+**Cause.** The pool's `everywhere` expression runs on the daemons connected
+when the pool starts. A remote daemon that joins later does not receive it.
+
+**Fix.** Start the remote daemons before the app, so they are connected when
+`pool_async()` runs, or load the object in the task. If the preload itself
+failed, the console shows "the pool preload failed on a worker" with the
+reason.
+
+### "assigns to reactive values inside an async expression"
+
+**Cause.** The expression assigns to a `reactiveValues()` object, such as
+`rv$count <- rv$count + 1`. The expression runs in another process, so the
+assignment cannot reach the session.
+
+**Fix.** Return the value from the async reactive and assign it in an
+`observe()` that reads the result.
+
+### "needs an object created by reactiveAsync()"
+
+**Cause.** `status_async()`, `has_value_async()` or `cancel_async()` was given
+a wrapper, such as the plain reactive that `debounce()` returns.
+
+**Fix.** Pass the original async object. Debounce the input instead, as in
+`vignette("shinyasync")`.
+
+### "The task did not complete"
+
+**Cause.** The worker did not return a result: it crashed, ran out of memory,
+or a `.timeout` passed to `mirai_async()` expired. The message includes
+mirai's error code.
+
+**Fix.** Run the expression in the console to see whether it fails on its
+own. Watch the worker's memory if the data is large, and consider preloading
+it with `pool_async(everywhere = )` so it is not shipped on every run.
+
+## A value that does not change
+
+### The previous value stays after a `req()`
+
+**Cause.** `req()` and `validate()` run on the session only when they are
+certain to run: not inside `if`, `&&`, `||`, `switch`, loops or functions,
+and not when they use variables created inside the expression. Otherwise
+they run on the worker, and a failed `req()` there keeps the previous value.
+The status becomes `"success"` again, or `"idle"` if there was no value yet.
+
+**Fix.** Move the `req()` to the top level of the expression, using only
+reactive reads, so it runs on the session and halts as in plain Shiny. Check
+`print()`: a `req()` that runs on the session is on the `session` line.
+
+### A task that never starts
+
+**Cause.** A `reactiveAsync()` starts the first time something reads it or its
+status. An output in a hidden tab is suspended and does not read, and a
+reactive nothing reads at all never runs. `status_async()` stays `"initial"`.
+
+**Fix.** Read it from an output that is visible, or keep the hidden output
+running:
+
+```{r}
+outputOptions(output, "forecast", suspendWhenHidden = FALSE)
+```
+
+An `observeAsync()` does not wait to be read; it runs on the next flush, like
+`observe()`.
+
+### A click that seems to be ignored
+
+**Cause.** A downstream gated with `bindEvent()` reads an upstream async
+reactive that is stale but not running, for example because the upstream is
+itself waiting for its own event. A click that arrives then is dropped,
+because the upstream will not settle on its own.
+
+**Fix.** Trigger the upstream with the same event, or read it in `isolate()`
+if the downstream should use whatever value it has. A click that arrives
+while the upstream is running is kept and runs once the upstream settles. The
+rules are under "Chained async reactives" in `vignette("shinyasync")`.
+
+### A task that waits a long time before it starts
+
+**Cause.** Tasks run first come, first served on one pool shared by every
+session in the process. A click can wait behind background refreshes.
+
+**Fix.** `mirai::status()` shows the worker count and how many tasks are
+running and waiting; `vignette("deployment")` shows a monitor built on it.
+Raise `workers` in `pool_async()`, or refresh less often.
+
+## Messages at startup
+
+- **"starting a pool of N local daemons"**: no pool was set, so the first task
+  started one with the default size. Call `pool_async()` at the top level of
+  `app.R` to choose the size; `vignette("deployment")` explains how.
+- **"mirai daemons are already set; using them as they are"**:
+  `mirai::daemons()` was called before `pool_async()`. shinyasync uses those
+  daemons and leaves them alone, which is what you want if you manage them
+  yourself.
+- **"a different `everywhere` expression is already loaded on the pool"**:
+  `pool_async()` ran twice with different preloads, usually because it is
+  called in `server()`. Call it once, at the top level of `app.R`.
+
+## Errors from an observer
+
+An `observeAsync()` has no reader to re-throw its error to, so the error is
+printed with `message()` as `Error in <label>: ...` and the status becomes
+`"error"` until a dependency changes. Pass `label = ` to tell observers apart
+in the console.
+
+## Still stuck
+
+If an expression works in a plain `reactive()` but fails or behaves
+differently in `reactiveAsync()`, capture may have got it wrong. Please open
+an [issue](https://github.com/dawiegriesel/shinyasync/issues) with the
+expression and the output of `print()` on it.

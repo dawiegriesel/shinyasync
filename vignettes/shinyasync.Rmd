@@ -257,6 +257,8 @@ monitor in the sidebar shows the status of each one.
   what it ships with `print()`, and the limits that follow.
 - `vignette("deployment")`: sizing the pool, multi-process servers, monitoring
   and preloading the workers.
+- `vignette("troubleshooting")`: symptoms, their causes and fixes, starting
+  from what `print()` shows.
 - `vignette("testing")`: testing async reactives with `shiny::testServer()`.
 - `vignette("extendedtask")`: one app written with `ExtendedTask` and with
   shinyasync, side by side.
