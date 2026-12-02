@@ -12,3 +12,5 @@
 ^Meta$
 ^CLAUDE\.md$
 ^\.githooks$
+^cran-comments\.md$
+^CRAN-SUBMISSION$
