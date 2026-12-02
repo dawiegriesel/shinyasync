@@ -1,4 +1,4 @@
-# shinyasync (development version)
+# shinyasync 0.6.0
 
 ## Bug fixes
 
@@ -21,6 +21,15 @@
   to Charlie Gao (@shikokuchuo) for reviewing and releasing the fix.
   shinyasync's own check after registration is removed. mirai 2.7.4 also
   has `everywhere(.min = )`, which `pool_async(everywhere = )` needs.
+
+## Documentation
+
+* New articles: Get started (`vignette("shinyasync")`), how dependency
+  capture works (`vignette("capture")`), deployment and the daemon pool
+  (`vignette("deployment")`) and troubleshooting
+  (`vignette("troubleshooting")`). The README is shorter and links to them.
+* Every exported function has an example, and the reference pages link to
+  each other and to the articles.
 
 # shinyasync 0.5.0
 
