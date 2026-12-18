@@ -613,7 +613,7 @@ worker_expr <- function(expr, pkgs, resident = character()) {
   if (length(resident)) {
     parts[[length(parts) + 1L]] <- bquote(
       for (.sa_nm in .(resident)) {
-        if (!exists(.sa_nm, envir = globalenv())) {
+        if (!exists(.sa_nm, envir = globalenv(), inherits = FALSE)) {
           stop(sprintf(
             "`%s` was not preloaded on this worker. A daemon that connects after pool_async() ran does not receive its `everywhere` expression.",
             .sa_nm
