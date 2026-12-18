@@ -29,7 +29,11 @@ new_async_task <- function(mode = c("latest", "queue"), label = "shinyasync",
   # halts on a busy upstream is re-run by a one-shot waiter observer instead
   # of by the dependencies it registered. See run_trigger().
   st$bound <- FALSE
+  # Whether the last run halted on a stale upstream. Reactive, so a reader of
+  # the status re-reads it when the task starts or stops waiting; `waiting`
+  # mirrors it for checks outside reactive contexts.
   st$waiting <- FALSE
+  st$waiting_rv <- shiny::reactiveVal(FALSE, label = paste0(label, "$waiting"))
   st$waiter <- NULL
   # Called with the condition whenever a task fails; observeAsync() reports it.
   st$on_error <- NULL
@@ -45,15 +49,19 @@ new_async_task <- function(mode = c("latest", "queue"), label = "shinyasync",
     st$status(status)
   }
   is_running <- function() identical(st$state, "running")
+  set_waiting <- function(waiting) {
+    st$waiting <- waiting
+    st$waiting_rv(waiting)
+  }
 
   # The status a reader sees: "running" also while this task waits for an
-  # upstream that is running. Derived from the upstream's status rather than
-  # stored, so it falls back to the settled status as soon as the upstream
-  # stops, however it stops.
+  # upstream that is running, or that has settled so the task runs next.
+  # Derived from the upstream's status rather than stored, so it falls back
+  # to the settled status as soon as the upstream stops, however it stops.
   st$current_status <- function() {
     status <- st$status()
-    if (identical(status, "running") || !st$waiting) return(status)
-    if (upstream_running(st)) "running" else status
+    if (identical(status, "running") || !st$waiting_rv()) return(status)
+    if (upstream_pending(st)) "running" else status
   }
 
   settled_status <- function() if (is.null(shiny::isolate(st$value()))) "idle" else "success"
@@ -173,11 +181,11 @@ new_async_task <- function(mode = c("latest", "queue"), label = "shinyasync",
       st$error(NULL)
       set_status(settled_status())
     }
-    st$waiting <- TRUE
+    set_waiting(TRUE)
   }
 
   st$unwait <- function() {
-    st$waiting <- FALSE
+    if (st$waiting) set_waiting(FALSE)
     if (!is.null(st$waiter)) {
       st$waiter$destroy()
       st$waiter <- NULL

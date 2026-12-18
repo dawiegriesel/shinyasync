@@ -2,6 +2,11 @@
 
 ## Bug fixes
 
+* A reader of `status_async()` that had already seen a settled downstream,
+  such as a spinner or a `bind_task_button()` button, now sees `"running"`
+  when that downstream starts waiting for an upstream async reactive. Only a
+  fresh read reported it, so the spinner stayed off and the button returned
+  to ready while the upstream ran.
 * Functions defined in a box module are shipped to the worker. A box
   module's own environment is not an R namespace, so a helper defined at the
   top of a view module, or one an imported box function calls from its own

@@ -310,3 +310,28 @@ test_that("waiting status follows the upstream and clears when it settles withou
     expect_equal(peek(scored), "wind-a a")
   })
 })
+
+test_that("a reader of the status sees a settled downstream start waiting", {
+  local_pool()
+  shiny::testServer(function(input, output, session) {
+    wind <- reactiveAsync({
+      Sys.sleep(1)
+      paste0("wind-", input$spot)
+    })
+    scored <- reactiveAsync(paste(wind(), input$spot))
+    log <- new.env()
+    log$status <- character()
+    shiny::observe(log$status <- c(log$status, status_async(scored)))
+  }, {
+    session$setInputs(spot = "a")
+    wait_for(function() identical(peek(scored), "wind-a a"), session)
+    expect_equal(log$status[length(log$status)], "success")
+
+    session$setInputs(spot = "b")
+    session$flushReact()
+    expect_equal(log$status[length(log$status)], "running")
+
+    wait_for(function() identical(peek(scored), "wind-b b"), session)
+    expect_equal(log$status[length(log$status)], "success")
+  })
+})
