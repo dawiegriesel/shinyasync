@@ -2,6 +2,10 @@
 
 ## Bug fixes
 
+* The check a task makes for the names `pool_async(everywhere = )` made
+  resident looks only in the worker's global environment, so a resident that
+  shares its name with a base or attached function, such as `t` or `filter`,
+  is reported as not preloaded instead of passing the check.
 * A name the expression only calls is looked up as R looks up a function,
   skipping values of the same name. A session object such as
   `filter <- "wt"` was shipped in place of `dplyr::filter()`, and the package

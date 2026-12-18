@@ -475,3 +475,9 @@ test_that("a shipped helper's calls skip values of the same name", {
   deps <- collect_globals(quote(band(30)), env)
   expect_true(is.function(environment(deps$values$band)$scale_wave))
 })
+
+test_that("the resident check is not satisfied by a function of the same name", {
+  skip_if(exists("sd", envir = globalenv(), inherits = FALSE))
+  expr <- worker_expr(quote(sd), character(), resident = "sd")
+  expect_error(eval(expr, new.env(parent = globalenv())), "`sd` was not preloaded")
+})
