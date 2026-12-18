@@ -99,6 +99,17 @@ receive it; a task that uses a resident name on such a worker fails with a
 message saying so.
 }
 
+\section{Behind maitred}{
+
+Under the \href{https://github.com/dawiegriesel/maitred}{maitred} router with
+\code{ROUTER_POOL=shared}, the router owns the container's daemons and lends
+them to whichever R process has tasks waiting. \code{pool_async()} then listens
+on the address maitred gives it (\code{MAITRED_POOL_URL}) instead of launching
+daemons, \code{workers} is ignored, and the \code{everywhere} expression is written
+to a file maitred's daemons run once each before their first task, rather
+than run with \code{\link[mirai:everywhere]{mirai::everywhere()}}. Nothing in the app changes.
+}
+
 \examples{
 \dontshow{if (interactive()) withAutoprint(\{ # examplesIf}
 library(shiny)

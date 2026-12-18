@@ -1,5 +1,14 @@
 # shinyasync (development version)
 
+## New features
+
+* `pool_async()` works with the maitred router's shared daemon pool
+  (`ROUTER_POOL=shared`). When maitred sets `MAITRED_POOL_URL`, the pool
+  listens there instead of launching local daemons, and the `everywhere`
+  expression is written to `MAITRED_POOL_PRELOAD` for maitred's daemons to
+  run once each, so an R process with tasks waiting borrows warm daemons that
+  other processes are not using. Apps need no change.
+
 ## Bug fixes
 
 * Functions defined in a box module are shipped to the worker. A box

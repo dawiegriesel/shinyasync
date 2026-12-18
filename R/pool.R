@@ -4,6 +4,8 @@ pool_state$owned <- FALSE
 pool_state$announced <- FALSE
 # The `everywhere` expression loaded on the pool, if any; see new_preload().
 pool_state$preload <- NULL
+# Listening on maitred's shared pool rather than running local daemons.
+pool_state$maitred <- FALSE
 
 #' Start a daemon pool
 #'
@@ -80,6 +82,15 @@ pool_state$preload <- NULL
 #' receive it; a task that uses a resident name on such a worker fails with a
 #' message saying so.
 #'
+#' @section Behind maitred:
+#' Under the [maitred](https://github.com/dawiegriesel/maitred) router with
+#' `ROUTER_POOL=shared`, the router owns the container's daemons and lends
+#' them to whichever R process has tasks waiting. `pool_async()` then listens
+#' on the address maitred gives it (`MAITRED_POOL_URL`) instead of launching
+#' daemons, `workers` is ignored, and the `everywhere` expression is written
+#' to a file maitred's daemons run once each before their first task, rather
+#' than run with [mirai::everywhere()]. Nothing in the app changes.
+#'
 #' @param workers Number of local daemons. Defaults to one less than the
 #'   number of cores available to the process: the machine's cores, capped by
 #'   a CPU quota or cpuset on its cgroup, as in a container or on Posit
@@ -128,16 +139,28 @@ pool_async <- function(workers = NULL, ..., everywhere = NULL) {
       return(invisible(FALSE))
     }
     args <- list(...)
-    if (!is.null(workers) || is.null(args$url)) {
-      args$n <- workers %||% default_workers()
+    if (maitred_shared(args)) {
+      # maitred lends this process daemons from its shared pool: listen on
+      # the address it gave, and hand it the preload to run on each daemon.
+      args$url <- Sys.getenv("MAITRED_POOL_URL")
+      args$n <- NULL
+      args$dispatcher <- TRUE
+      set_preload(preload)
+      write_maitred_preload()
+      do.call(mirai::daemons, args)
+      pool_state$owned <- TRUE
+    } else {
+      if (!is.null(workers) || is.null(args$url)) {
+        args$n <- workers %||% default_workers()
+      }
+      args$dispatcher <- TRUE
+      do.call(mirai::daemons, args)
+      pool_state$owned <- TRUE
+      set_preload(preload)
+      # Local daemons are all launched by now; wait for every one of them so
+      # no task runs on a worker that has not been preloaded.
+      run_preload(min = args$n %||% 1L)
     }
-    args$dispatcher <- TRUE
-    do.call(mirai::daemons, args)
-    pool_state$owned <- TRUE
-    set_preload(preload)
-    # Local daemons are all launched by now; wait for every one of them so no
-    # task runs on a worker that has not been preloaded.
-    run_preload(min = args$n %||% 1L)
   } else if (set_preload(preload)) {
     run_preload()
   }
@@ -246,6 +269,8 @@ set_preload <- function(preload) {
 run_preload <- function(min = 1L) {
   p <- pool_state$preload
   if (is.null(p)) return(invisible())
+  # Under maitred's shared pool the router's daemons run the preload.
+  if (isTRUE(pool_state$maitred)) return(write_maitred_preload())
   expr <- bquote({
     .(worker_expr(p$expr, p$pkgs))
     for (.sa_nm in .(p$assigned)) {
@@ -265,3 +290,28 @@ run_preload <- function(min = 1L) {
 }
 
 pool_residents <- function() pool_state$preload$residents %||% character()
+
+# maitred's shared pool ----------------------------------------------------
+
+# Behind the maitred router with ROUTER_POOL=shared, the router owns the
+# container's daemons and lends them to whichever R process has tasks
+# waiting. maitred gives each process MAITRED_POOL_URL to listen on. A pool
+# given its own `url` or `remote` is the caller's choice and is left alone.
+maitred_shared <- function(args = list()) {
+  shared <- nzchar(Sys.getenv("MAITRED_POOL_URL")) && is.null(args$url) && is.null(args$remote)
+  pool_state$maitred <- shared
+  shared
+}
+
+# Write the preload where maitred's daemons read it (MAITRED_POOL_PRELOAD):
+# a list of `expr`, `globals` and `pkgs`. Each daemon assigns `globals` in its
+# global environment, attaches `pkgs`, evaluates `expr` once and keeps the
+# names it assigns in the global environment, before its first task. Every R
+# process runs the same app, so the first file written stands.
+write_maitred_preload <- function(path = Sys.getenv("MAITRED_POOL_PRELOAD")) {
+  p <- pool_state$preload
+  if (is.null(p) || !nzchar(path) || file.exists(path)) return(invisible(FALSE))
+  tmp <- paste0(path, ".", Sys.getpid(), ".tmp")
+  saveRDS(list(expr = worker_expr(p$expr, p$pkgs), globals = p$globals, pkgs = character()), tmp)
+  invisible(file.rename(tmp, path))
+}
