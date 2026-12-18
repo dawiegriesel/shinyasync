@@ -2,6 +2,10 @@
 
 ## Bug fixes
 
+* A pool started after the last holder released the previous one takes its
+  own `everywhere` expression. The first one was kept for the life of the R
+  process, so running the app again after editing the preload warned that a
+  different expression was already loaded and ran the old one.
 * A reader of `status_async()` that had already seen a settled downstream,
   such as a spinner or a `bind_task_button()` button, now sees `"running"`
   when that downstream starts waiting for an upstream async reactive. Only a

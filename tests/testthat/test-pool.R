@@ -231,3 +231,20 @@ test_that("a task checks for resident names before running", {
   expect_identical(e[[length(e)]], quote(summary(sales)))
   expect_identical(worker_expr(quote(1), character()), quote({ 1 }))
 })
+
+test_that("a pool started after the last holder released it takes a new everywhere", {
+  skip_if(mirai::daemons_set(), "daemons already set")
+  withr::defer(reset_pool())
+  s1 <- shiny::MockShinySession$new()
+  shiny::withReactiveDomain(s1, pool_async(workers = 1, everywhere = rate <- 1))
+  s1$close()
+  expect_false(mirai::daemons_set())
+
+  # As when the app is run again in the same R session with an edited app.R.
+  s2 <- shiny::MockShinySession$new()
+  expect_no_warning(
+    shiny::withReactiveDomain(s2, pool_async(workers = 1, everywhere = fee <- 2))
+  )
+  expect_equal(pool_residents(), "fee")
+  expect_equal(shiny::withReactiveDomain(s2, mirai_async(fee))[], 2)
+})
