@@ -96,3 +96,106 @@ test_that("fan-out from a function frame ships its locals", {
   ms <- lapply(1:3, function(i) mirai_async(score(i)))
   expect_equal(lapply(ms, function(m) mirai::call_mirai(m)$data), list(10, 20, 30))
 })
+
+test_that("a bindEvent() click while an upstream catches up runs once it settles", {
+  local_pool()
+  shiny::testServer(function(input, output, session) {
+    wind <- reactiveAsync({
+      Sys.sleep(1)
+      paste0("wind-", input$spot)
+    })
+    report <- reactiveValAsync("none")
+    shiny::observe(report(mirai_async(paste("report", wind(), input$spot)))) |>
+      shiny::bindEvent(input$go)
+  }, {
+    session$setInputs(spot = "a")
+    wait_for(function() identical(peek(wind), "wind-a"), session)
+    session$setInputs(spot = "b")
+    session$flushReact()
+    session$setInputs(go = 1)
+    expect_equal(status_async(report), "running")
+    wait_for(function() identical(peek(report), "report wind-b b"), session)
+    expect_equal(status_async(report), "success")
+  })
+})
+
+test_that("a pending click is dropped when it is superseded", {
+  local_pool()
+  shiny::testServer(function(input, output, session) {
+    wind <- reactiveAsync({
+      Sys.sleep(1)
+      paste0("wind-", input$spot)
+    })
+    report <- reactiveValAsync("none")
+    shiny::observe(report(mirai_async(paste("report", wind())))) |>
+      shiny::bindEvent(input$go)
+    shiny::observe(report("cleared")) |> shiny::bindEvent(input$clear)
+  }, {
+    session$setInputs(spot = "a")
+    wait_for(function() identical(peek(wind), "wind-a"), session)
+    session$setInputs(spot = "b")
+    session$flushReact()
+    session$setInputs(go = 1)
+    session$setInputs(clear = 1)
+    expect_equal(peek(report), "cleared")
+    wait_for(function() identical(peek(wind), "wind-b"), session)
+    Sys.sleep(0.5)
+    later::run_now(0.2)
+    session$flushReact()
+    expect_equal(peek(report), "cleared")
+    expect_equal(status_async(report), "success")
+  })
+})
+
+test_that("worker errors and req() halts from a deferred task reach the value", {
+  local_pool()
+  shiny::testServer(function(input, output, session) {
+    wind <- reactiveAsync({
+      Sys.sleep(1)
+      input$spot
+    })
+    report <- reactiveValAsync("none")
+    shiny::observe(report(mirai_async({
+      if (wind() == "bad") stop("no swell")
+      req(wind() != "flat")
+      paste("report", wind())
+    }))) |> shiny::bindEvent(input$go)
+  }, {
+    session$setInputs(spot = "a")
+    wait_for(function() identical(peek(wind), "a"), session)
+    session$setInputs(spot = "flat")
+    session$flushReact()
+    session$setInputs(go = 1)
+    wait_for(function() status_async(report) != "running", session)
+    expect_equal(status_async(report), "success")
+    expect_equal(peek(report), "none")
+
+    session$setInputs(spot = "bad")
+    session$flushReact()
+    session$setInputs(go = 2)
+    wait_for(function() status_async(report) == "error", session)
+    expect_error(shiny::isolate(report()), "no swell")
+  })
+})
+
+test_that("an unbound observer still re-runs on its upstream and sends one task", {
+  local_pool()
+  log_file <- withr::local_tempfile()
+  file.create(log_file)
+  shiny::testServer(function(input, output, session) {
+    wind <- reactiveAsync({
+      Sys.sleep(1)
+      paste0("wind-", input$spot)
+    })
+    shiny::observe(mirai_async(cat(wind(), "\n", file = log_file, append = TRUE)))
+  }, {
+    session$setInputs(spot = "a")
+    wait_for(function() length(readLines(log_file)) == 1L, session)
+    session$setInputs(spot = "b")
+    wait_for(function() length(readLines(log_file)) == 2L, session)
+    Sys.sleep(1)
+    later::run_now(0.2)
+    session$flushReact()
+    expect_equal(trimws(readLines(log_file)), c("wind-a", "wind-b"))
+  })
+})

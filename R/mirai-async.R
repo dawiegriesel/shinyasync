@@ -29,7 +29,13 @@
 #' @param ... Passed to [mirai::mirai()], e.g. `.timeout` or `.compute`. Pass
 #'   data to the worker with `globals`, not here.
 #'
-#' @return A `mirai`.
+#' @return A `mirai`. Under [shiny::isolate()], as in an observer gated with
+#'   [shiny::bindEvent()], while an upstream [reactiveAsync()] is catching up
+#'   with its own inputs, a promise instead: the task is sent once the
+#'   upstream settles, as a bound [reactiveAsync()] waits for it, and the
+#'   promise settles with its result. If the upstream stops without catching
+#'   up, the promise rejects silently, like `req()`. A [reactiveValAsync()]
+#'   accepts either and reports `"running"` meanwhile.
 #' @seealso [reactiveValAsync()], whose setter accepts the result.
 #' @export
 #' @examplesIf interactive()
@@ -52,7 +58,76 @@ mirai_async <- function(expr, ..., globals = NULL, env = parent.frame(), quoted 
   force(env)
   if (!quoted) expr <- substitute(expr)
   capture <- new_capture(expr, env, globals)
-  m <- dispatch_job(capture$resolve(), ...)
-  devmode_print_call(default_label("mirai_async", expr), capture)
-  m
+  label <- default_label("mirai_async", expr)
+  job <- tryCatch(capture$resolve(), shinyasync_waiting = function(e) {
+    # An observer re-runs on the dependencies the halt registered, as for a
+    # req(). Under isolate(), as the body of an observer gated with
+    # bindEvent() is, it does not, so the event is kept and run once the
+    # upstream settles.
+    if (!in_isolate()) stop(e)
+    NULL
+  })
+  devmode_print_call(label, capture)
+  if (is.null(job)) return(defer_job(capture, label, ...))
+  dispatch_job(job, ...)
+}
+
+# Is the current reactive context an isolate()? shiny exports no way to ask,
+# so this reads its internal context. If shiny changes those internals, the
+# answer is FALSE and a waiting task halts as it did before.
+in_isolate <- function() {
+  ns <- asNamespace("shiny")
+  has_context <- get0("hasCurrentContext", envir = ns, mode = "function", inherits = FALSE)
+  current <- get0("getCurrentContext", envir = ns, mode = "function", inherits = FALSE)
+  if (is.null(has_context) || is.null(current)) return(FALSE)
+  type <- tryCatch(
+    if (isTRUE(has_context())) current()$.reactType,
+    error = function(e) NULL
+  )
+  identical(type, "isolate")
+}
+
+# A promise for a task whose upstream async reactive is catching up: once no
+# upstream is stale, resolve `capture` as the event would have, isolated, and
+# dispatch it. If the upstream stops while still stale (its own req() halts,
+# or its bindEvent() has not fired), the event is dropped with a silent
+# error, as arm_waiter() drops a bound reactiveAsync()'s. The settled value,
+# or a condition classed as settle_mirai() classes it, settles the promise.
+# A reactiveValAsync() that drops the promise cancels it through the
+# "shinyasync_cancel" attribute, so no task is sent for a superseded event.
+defer_job <- function(capture, label, ...) {
+  dots <- list(...)
+  waiter <- NULL
+  m <- NULL
+  p <- promises::promise(function(resolve, reject) {
+    settle <- function(...) {
+      data <- m$data
+      if (mirai::is_error_value(data)) reject(mirai_condition(data)) else resolve(data)
+    }
+    waiter <<- shiny::observe(
+      {
+        settled <- tryCatch(!upstream_stale(capture), error = function(e) TRUE)
+        if (settled || !capture_upstream_running(capture)) {
+          waiter$destroy()
+          job <- if (settled) {
+            tryCatch(shiny::isolate(capture$resolve()), error = identity)
+          } else {
+            silent_condition()
+          }
+          if (inherits(job, "condition")) {
+            reject(job)
+          } else {
+            m <<- do.call(dispatch_job, c(list(job), dots))
+            promises::then(m, onFulfilled = settle, onRejected = settle)
+          }
+        }
+      },
+      label = paste0(label, "$waiter")
+    )
+  })
+  attr(p, "shinyasync_cancel") <- function() {
+    if (!is.null(waiter)) waiter$destroy()
+    if (inherits(m, "mirai")) mirai::stop_mirai(m)
+  }
+  p
 }

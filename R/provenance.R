@@ -53,7 +53,11 @@ upstream_pending <- function(task) {
 # Is any upstream of `task` running, waiting included?
 upstream_running <- function(task) {
   if (is.null(task$capture)) return(FALSE)
-  for (up in task$capture$upstream()) {
+  capture_upstream_running(task$capture)
+}
+
+capture_upstream_running <- function(capture) {
+  for (up in capture$upstream()) {
     if (identical(attr(up, "shinyasync", exact = TRUE)$current_status(), "running")) {
       return(TRUE)
     }
