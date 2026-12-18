@@ -20,7 +20,13 @@ the worker.}
 \item{quoted}{Is \code{expr} a quoted expression?}
 }
 \value{
-A \code{mirai}.
+A \code{mirai}. Under \code{\link[shiny:isolate]{shiny::isolate()}}, as in an observer gated with
+\code{\link[shiny:bindEvent]{shiny::bindEvent()}}, while an upstream \code{\link[=reactiveAsync]{reactiveAsync()}} is catching up
+with its own inputs, a promise instead: the task is sent once the
+upstream settles, as a bound \code{\link[=reactiveAsync]{reactiveAsync()}} waits for it, and the
+promise settles with its result. If the upstream stops without catching
+up, the promise rejects silently, like \code{req()}. A \code{\link[=reactiveValAsync]{reactiveValAsync()}}
+accepts either and reports \code{"running"} meanwhile.
 }
 \description{
 Evaluates \code{expr} on a \code{mirai} daemon the way \code{\link[=reactiveAsync]{reactiveAsync()}} does, but

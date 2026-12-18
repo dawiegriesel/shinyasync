@@ -82,7 +82,7 @@ new_capture <- function(expr, env, globals = NULL) {
     deps <- collect_globals(
       setdiff(analysis$free, skip), env,
       soft = setdiff(analysis$soft, skip), cache = fn_cache,
-      resident = pool_residents(), calls = analysis$calls
+      resident = pool_residents(), calls = analysis$calls, vars = analysis$vars
     )
     # The worker would fail with "could not find function" after the task
     # has run; say so now. A warning, not an error: user-managed daemons may
@@ -115,7 +115,7 @@ new_capture <- function(expr, env, globals = NULL) {
       collect_globals(
         setdiff(a$free, skip), env,
         soft = setdiff(a$soft, skip), cache = fn_cache,
-        resident = pool_residents(), calls = a$calls
+        resident = pool_residents(), calls = a$calls, vars = a$vars
       ),
       error = identity
     )
@@ -148,7 +148,8 @@ new_capture <- function(expr, env, globals = NULL) {
 # result's provenance (`inputs`), the free names the worker needs (`free`),
 # and names that appear in formulas (`soft`), which are shipped only if they
 # resolve to a plain object. `calls` are the free names in call position: an
-# unresolved one is a function the worker will not find.
+# unresolved one is a function the worker will not find. `vars` are those
+# used as values.
 analyze_expr <- function(expr, env) {
   hoisted <- list()
   keys <- character()
@@ -311,6 +312,7 @@ analyze_expr <- function(expr, env) {
     inputs = inputs,
     free = free,
     calls = setdiff(names$functions, placeholders),
+    vars = setdiff(unique(c(names$variables, roots)), placeholders),
     soft = setdiff(unique(formula_names), c(free, placeholders)),
     reads_upstream = vapply(hoisted, reads_upstream, logical(1), env = env)
   )
@@ -344,16 +346,22 @@ assign_root <- function(lhs) {
 
 # Names bound by plain assignment or `for` in `x`, not descending into nested
 # function definitions, which have their own scope. Unlike
-# codetools::findFuncLocals(), `rv$y <- v` does not make `rv` local.
-local_names <- function(x) {
+# codetools::findFuncLocals(), `rv$y <- v` does not make `rv` local. With
+# `global`, as for a preload, which runs at the top of a worker, also the
+# names bound by `<<-` and by assign() with a literal name.
+local_names <- function(x, global = FALSE) {
   out <- character()
   visit <- function(x) {
     if (!is.call(x)) return()
     head <- x[[1]]
     if (identical(head, quote(`function`)) || identical(head, quote(quote))) return()
-    if (is_assign(head) && !identical(head, quote(`<<-`)) && length(x) == 3L &&
-        is.symbol(x[[2]])) {
+    if (is_assign(head) && (global || !identical(head, quote(`<<-`))) &&
+        length(x) == 3L && is.symbol(x[[2]])) {
       out <<- c(out, as.character(x[[2]]))
+    }
+    if (global && identical(head, quote(assign))) {
+      name <- tryCatch(match.call(assign, x)$x, error = function(e) NULL)
+      if (is.character(name) && length(name) == 1L) out <<- c(out, name)
     }
     if (identical(head, quote(`for`)) && length(x) == 4L && is.symbol(x[[2]])) {
       out <<- c(out, as.character(x[[2]]))
@@ -466,13 +474,16 @@ exported_fn_name <- function(head, pkg, fns, env, locals) {
 # are not shipped, whether the expression uses them directly or a shipped
 # helper does; the ones met are returned so a run can check for them first.
 # `calls` are the names used as functions; those the session cannot resolve
-# are returned as `missing`.
+# are returned as `missing`. A name used only as a function, not in `vars`,
+# is looked up as R looks up a call, skipping bindings that are not
+# functions, so `filter <- "x"` in the session does not hide dplyr's filter().
 collect_globals <- function(names, env, soft = character(), cache = NULL,
-                            resident = character(), calls = NULL) {
+                            resident = character(), calls = NULL, vars = NULL) {
   if (!is.character(names)) {
     split <- free_names(names, split = TRUE)
     names <- split$all
     calls <- calls %||% split$functions
+    vars <- vars %||% split$variables
   }
   values <- list()
   pkgs <- character()
@@ -487,12 +498,13 @@ collect_globals <- function(names, env, soft = character(), cache = NULL,
     clone
   }
 
-  classify <- function(name, from, soft = FALSE, call = name %in% calls) {
+  classify <- function(name, from, soft = FALSE, call = name %in% calls,
+                       fn_only = call && !is.null(vars) && !name %in% vars) {
     if (name %in% resident) {
       met <<- c(met, name)
       return(NULL)
     }
-    hit <- lookup(name, from)
+    hit <- lookup(name, from, mode = if (fn_only) "function" else "any")
     if (!hit$found) {
       if (call) missing <<- c(missing, name)
       return(NULL)
@@ -540,7 +552,8 @@ collect_globals <- function(names, env, soft = character(), cache = NULL,
     assign(name, f, envir = clone)
     for (nm in fnames$all) {
       if (exists(nm, envir = clone, inherits = FALSE)) next
-      r <- classify(nm, src, call = nm %in% fnames$functions)
+      call <- nm %in% fnames$functions
+      r <- classify(nm, src, call = call, fn_only = call && !nm %in% fnames$variables)
       if (!is.null(r)) assign(nm, r[[1]], envir = clone)
     }
     f
@@ -572,8 +585,8 @@ closure_free_names <- function(f, name, cache) {
   names
 }
 
-# The free names of a function or expression; with `split`, also the subset
-# used in call position.
+# The free names of a function or expression; with `split`, also the subsets
+# used in call position and as values.
 free_names <- function(x, split = FALSE) {
   if (!is.function(x)) {
     f <- function() NULL
@@ -582,7 +595,11 @@ free_names <- function(x, split = FALSE) {
   }
   if (!split) return(codetools::findGlobals(x, merge = TRUE))
   g <- codetools::findGlobals(x, merge = FALSE)
-  list(all = unique(c(g$functions, g$variables)), functions = g$functions)
+  list(
+    all = unique(c(g$functions, g$variables)),
+    functions = g$functions,
+    variables = g$variables
+  )
 }
 
 missing_fn_message <- function(name) {
@@ -602,7 +619,7 @@ worker_expr <- function(expr, pkgs, resident = character()) {
   if (length(resident)) {
     parts[[length(parts) + 1L]] <- bquote(
       for (.sa_nm in .(resident)) {
-        if (!exists(.sa_nm, envir = globalenv())) {
+        if (!exists(.sa_nm, envir = globalenv(), inherits = FALSE)) {
           stop(sprintf(
             "`%s` was not preloaded on this worker. A daemon that connects after pool_async() ran does not receive its `everywhere` expression.",
             .sa_nm

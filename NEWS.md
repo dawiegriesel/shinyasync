@@ -2,6 +2,34 @@
 
 ## Bug fixes
 
+* `mirai_async()` in an observer gated with `bindEvent()` no longer drops
+  the event while an upstream `reactiveAsync()` it reads is catching up. It
+  returns a promise that sends the task once the upstream settles, as a
+  bound `reactiveAsync()` waits, and a `reactiveValAsync()` holding it
+  reports `"running"` meanwhile. A plain `observe()` still halts and re-runs
+  when the upstream settles. Telling the two apart reads a shiny internal;
+  if that changes, the event is dropped as before.
+* Names a `pool_async(everywhere = )` expression binds with `<<-` or with
+  `assign()` and a literal name are resident, like names bound with `<-`.
+  Before, a session object of the same name was shipped with every task and
+  replaced the worker's copy.
+* The check a task makes for the names `pool_async(everywhere = )` made
+  resident looks only in the worker's global environment, so a resident that
+  shares its name with a base or attached function, such as `t` or `filter`,
+  is reported as not preloaded instead of passing the check.
+* A name the expression only calls is looked up as R looks up a function,
+  skipping values of the same name. A session object such as
+  `filter <- "wt"` was shipped in place of `dplyr::filter()`, and the package
+  was not attached on the worker, so the call failed there.
+* A pool started after the last holder released the previous one takes its
+  own `everywhere` expression. The first one was kept for the life of the R
+  process, so running the app again after editing the preload warned that a
+  different expression was already loaded and ran the old one.
+* A reader of `status_async()` that had already seen a settled downstream,
+  such as a spinner or a `bind_task_button()` button, now sees `"running"`
+  when that downstream starts waiting for an upstream async reactive. Only a
+  fresh read reported it, so the spinner stayed off and the button returned
+  to ready while the upstream ran.
 * Functions defined in a box module are shipped to the worker. A box
   module's own environment is not an R namespace, so a helper defined at the
   top of a view module, or one an imported box function calls from its own

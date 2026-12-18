@@ -87,6 +87,12 @@ These follow from capture working on the expression as written:
   are *resident* and left out of what a task ships, whether the expression
   uses them directly or through a helper it ships. See
   `vignette("deployment")`.
+- **A result keeps the values it was computed from.** Each run stores the
+  values of its reads, so a chained downstream can tell whether the result is
+  still current. Until the next run, those values stay in memory: an async
+  reactive gated with `bindEvent()` that reads a large `data()` holds the old
+  data frame after `data()` has moved on, until its next event. Where two
+  copies do not fit, have a reactive reduce the data first and read that.
 - **An upstream `reactiveAsync()` is waited for.** A downstream keeps its
   previous value while an upstream it reads catches up; the rules, including
   the `bindEvent()` cases, are under "Chained async reactives" in

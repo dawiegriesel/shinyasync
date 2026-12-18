@@ -162,6 +162,10 @@ release_pool <- function() {
     mirai::daemons(0)
     pool_state$owned <- FALSE
     pool_state$shinyasync_holds_pool <- FALSE
+    # The workers that held the preload are gone. A pool started later, as
+    # when the app runs again in this R session, takes its own `everywhere`.
+    # A pool torn down externally keeps it, so its restart is preloaded again.
+    pool_state$preload <- NULL
   }
   invisible()
 }
@@ -206,7 +210,7 @@ default_workers <- function() max(1L, available_cores() - 1L)
 new_preload <- function(expr, env) {
   if (is.null(expr)) return(NULL)
   deps <- collect_globals(expr, env)
-  assigned <- local_names(expr)
+  assigned <- local_names(expr, global = TRUE)
   list(
     expr = expr,
     globals = deps$values,

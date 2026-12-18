@@ -89,3 +89,30 @@ test_that("binding outside a session fails at the call", {
   r <- reactiveAsync(1)
   expect_error(bslib::bind_task_button(r, "go"), "within a Shiny session")
 })
+
+test_that("a click while the upstream runs keeps the button busy until the task settles", {
+  skip_if_not_installed("bslib", "0.7.0")
+  local_pool()
+  log <- local_button_log()
+  shiny::testServer(function(input, output, session) {
+    wind <- reactiveAsync({
+      Sys.sleep(1)
+      paste0("wind-", input$spot)
+    })
+    sim <- reactiveAsync(paste("band", wind())) |>
+      bindEvent(input$go) |>
+      bslib::bind_task_button("go")
+    output$x <- shiny::renderText(sim())
+  }, {
+    session$setInputs(spot = "a", go = 1)
+    wait_for(function() identical(peek(sim), "band wind-a"), session)
+    expect_equal(log$states, c("go busy", "go ready"))
+
+    session$setInputs(spot = "b")
+    session$flushReact()
+    session$setInputs(go = 2)
+    expect_equal(log$states[length(log$states)], "go busy")
+    wait_for(function() identical(peek(sim), "band wind-b"), session)
+    expect_equal(log$states, c("go busy", "go ready", "go busy", "go ready"))
+  })
+})

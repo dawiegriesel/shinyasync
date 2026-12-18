@@ -231,3 +231,45 @@ test_that("a task checks for resident names before running", {
   expect_identical(e[[length(e)]], quote(summary(sales)))
   expect_identical(worker_expr(quote(1), character()), quote({ 1 }))
 })
+
+test_that("a pool started after the last holder released it takes a new everywhere", {
+  skip_if(mirai::daemons_set(), "daemons already set")
+  withr::defer(reset_pool())
+  s1 <- shiny::MockShinySession$new()
+  shiny::withReactiveDomain(s1, pool_async(workers = 1, everywhere = rate <- 1))
+  s1$close()
+  expect_false(mirai::daemons_set())
+
+  # As when the app is run again in the same R session with an edited app.R.
+  s2 <- shiny::MockShinySession$new()
+  expect_no_warning(
+    shiny::withReactiveDomain(s2, pool_async(workers = 1, everywhere = fee <- 2))
+  )
+  expect_equal(pool_residents(), "fee")
+  expect_equal(shiny::withReactiveDomain(s2, mirai_async(fee))[], 2)
+})
+
+test_that("names a preload binds with <<- or assign() are resident", {
+  p <- new_preload(quote({
+    rate <<- 1
+    assign("fee", 2)
+    assign(value = 3, x = "tax")
+    base <- 4
+    assign(paste0("x", 1), 5)
+  }), environment())
+  expect_setequal(p$assigned, c("rate", "fee", "tax", "base"))
+  expect_equal(local_names(quote({ rate <<- 1; assign("fee", 2) })), character())
+})
+
+test_that("a name a preload binds with assign() is not shipped from the session", {
+  skip_if(mirai::daemons_set(), "daemons already set")
+  withr::defer(reset_pool())
+  fee <- "session copy"
+  s <- shiny::MockShinySession$new()
+  shiny::withReactiveDomain(
+    s,
+    pool_async(workers = 1, everywhere = assign("fee", "worker copy"))
+  )
+  expect_equal(shiny::withReactiveDomain(s, mirai_async(fee))[], "worker copy")
+  s$close()
+})

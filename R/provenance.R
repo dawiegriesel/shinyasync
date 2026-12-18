@@ -39,11 +39,25 @@ upstream_stale <- function(capture) {
   FALSE
 }
 
-# Is any upstream of `task` running, waiting included? Read while `task` waits
-# so its status shows "running" only while something upstream is in flight.
+# Will `task`, waiting on its upstreams, still run? While an upstream runs,
+# and also once none is stale: the trigger or the waiter re-runs the task in
+# the same flush, so a reader with a higher priority, such as
+# bind_task_button()'s observer, must not see it settle in between. An
+# upstream error counts as settled, as in arm_waiter().
+upstream_pending <- function(task) {
+  if (upstream_running(task)) return(TRUE)
+  if (is.null(task$capture)) return(FALSE)
+  tryCatch(!upstream_stale(task$capture), error = function(e) TRUE)
+}
+
+# Is any upstream of `task` running, waiting included?
 upstream_running <- function(task) {
   if (is.null(task$capture)) return(FALSE)
-  for (up in task$capture$upstream()) {
+  capture_upstream_running(task$capture)
+}
+
+capture_upstream_running <- function(capture) {
+  for (up in capture$upstream()) {
     if (identical(attr(up, "shinyasync", exact = TRUE)$current_status(), "running")) {
       return(TRUE)
     }

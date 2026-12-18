@@ -29,7 +29,11 @@ new_async_task <- function(mode = c("latest", "queue"), label = "shinyasync",
   # halts on a busy upstream is re-run by a one-shot waiter observer instead
   # of by the dependencies it registered. See run_trigger().
   st$bound <- FALSE
+  # Whether the last run halted on a stale upstream. Reactive, so a reader of
+  # the status re-reads it when the task starts or stops waiting; `waiting`
+  # mirrors it for checks outside reactive contexts.
   st$waiting <- FALSE
+  st$waiting_rv <- shiny::reactiveVal(FALSE, label = paste0(label, "$waiting"))
   st$waiter <- NULL
   # Called with the condition whenever a task fails; observeAsync() reports it.
   st$on_error <- NULL
@@ -45,15 +49,19 @@ new_async_task <- function(mode = c("latest", "queue"), label = "shinyasync",
     st$status(status)
   }
   is_running <- function() identical(st$state, "running")
+  set_waiting <- function(waiting) {
+    st$waiting <- waiting
+    st$waiting_rv(waiting)
+  }
 
   # The status a reader sees: "running" also while this task waits for an
-  # upstream that is running. Derived from the upstream's status rather than
-  # stored, so it falls back to the settled status as soon as the upstream
-  # stops, however it stops.
+  # upstream that is running, or that has settled so the task runs next.
+  # Derived from the upstream's status rather than stored, so it falls back
+  # to the settled status as soon as the upstream stops, however it stops.
   st$current_status <- function() {
     status <- st$status()
-    if (identical(status, "running") || !st$waiting) return(status)
-    if (upstream_running(st)) "running" else status
+    if (identical(status, "running") || !st$waiting_rv()) return(status)
+    if (upstream_pending(st)) "running" else status
   }
 
   settled_status <- function() if (is.null(shiny::isolate(st$value()))) "idle" else "success"
@@ -68,7 +76,12 @@ new_async_task <- function(mode = c("latest", "queue"), label = "shinyasync",
   }
 
   stop_current <- function() {
-    if (inherits(st$current, "mirai")) mirai::stop_mirai(st$current)
+    x <- st$current
+    if (inherits(x, "mirai")) {
+      mirai::stop_mirai(x)
+    } else if (is.function(cancel <- attr(x, "shinyasync_cancel", exact = TRUE))) {
+      cancel()  # a task mirai_async() deferred until its upstream settles
+    }
     st$current <- NULL
   }
 
@@ -130,13 +143,10 @@ new_async_task <- function(mode = c("latest", "queue"), label = "shinyasync",
   settle_mirai <- function(data, inputs) {
     if (!mirai::is_error_value(data)) {
       st$succeed(data, inputs)
-    } else if ("shiny.silent.error" %in% attr(data, "condition.class")) {
-      settle_silent()
-    } else if (mirai::is_mirai_error(data)) {
-      st$fail(task_error(attr(data, "message") %||% as.character(data), data))
-    } else {
-      st$fail(task_error(paste("The task did not complete:", format(data)), data))
+      return(invisible())
     }
+    cond <- mirai_condition(data)
+    if (inherits(cond, "shiny.silent.error")) settle_silent() else st$fail(cond)
   }
 
   # A req() failure in the worker: keep the previous result, like req(). A
@@ -173,11 +183,11 @@ new_async_task <- function(mode = c("latest", "queue"), label = "shinyasync",
       st$error(NULL)
       set_status(settled_status())
     }
-    st$waiting <- TRUE
+    set_waiting(TRUE)
   }
 
   st$unwait <- function() {
-    st$waiting <- FALSE
+    if (st$waiting) set_waiting(FALSE)
     if (!is.null(st$waiter)) {
       st$waiter$destroy()
       st$waiter <- NULL
@@ -275,6 +285,25 @@ arm_waiter <- function(task, capture) {
     label = paste0(task$label, "$waiter")
   )
   invisible()
+}
+
+# The condition a mirai's error value stands for: a silent error for a req()
+# halt on the worker, otherwise an error carrying the value.
+mirai_condition <- function(data) {
+  if ("shiny.silent.error" %in% attr(data, "condition.class")) {
+    silent_condition()
+  } else if (mirai::is_mirai_error(data)) {
+    task_error(attr(data, "message") %||% as.character(data), data)
+  } else {
+    task_error(paste("The task did not complete:", format(data)), data)
+  }
+}
+
+silent_condition <- function() {
+  structure(
+    class = c("shiny.silent.error", "error", "condition"),
+    list(message = "", call = NULL)
+  )
 }
 
 task_error <- function(message, data = NULL) {
