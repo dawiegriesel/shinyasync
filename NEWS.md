@@ -2,6 +2,10 @@
 
 ## Bug fixes
 
+* Names a `pool_async(everywhere = )` expression binds with `<<-` or with
+  `assign()` and a literal name are resident, like names bound with `<-`.
+  Before, a session object of the same name was shipped with every task and
+  replaced the worker's copy.
 * The check a task makes for the names `pool_async(everywhere = )` made
   resident looks only in the worker's global environment, so a resident that
   shares its name with a base or attached function, such as `t` or `filter`,

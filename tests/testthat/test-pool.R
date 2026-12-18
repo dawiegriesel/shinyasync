@@ -248,3 +248,28 @@ test_that("a pool started after the last holder released it takes a new everywhe
   expect_equal(pool_residents(), "fee")
   expect_equal(shiny::withReactiveDomain(s2, mirai_async(fee))[], 2)
 })
+
+test_that("names a preload binds with <<- or assign() are resident", {
+  p <- new_preload(quote({
+    rate <<- 1
+    assign("fee", 2)
+    assign(value = 3, x = "tax")
+    base <- 4
+    assign(paste0("x", 1), 5)
+  }), environment())
+  expect_setequal(p$assigned, c("rate", "fee", "tax", "base"))
+  expect_equal(local_names(quote({ rate <<- 1; assign("fee", 2) })), character())
+})
+
+test_that("a name a preload binds with assign() is not shipped from the session", {
+  skip_if(mirai::daemons_set(), "daemons already set")
+  withr::defer(reset_pool())
+  fee <- "session copy"
+  s <- shiny::MockShinySession$new()
+  shiny::withReactiveDomain(
+    s,
+    pool_async(workers = 1, everywhere = assign("fee", "worker copy"))
+  )
+  expect_equal(shiny::withReactiveDomain(s, mirai_async(fee))[], "worker copy")
+  s$close()
+})
