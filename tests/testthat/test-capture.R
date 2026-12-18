@@ -445,3 +445,33 @@ test_that("an S4 generic a box module imports is shipped as it is", {
   deps <- collect_globals(quote(show_it(1)), new.env(parent = view))
   expect_identical(deps$values$show_it, show)
 })
+
+test_that("a name called as a function skips a value of the same name", {
+  outer <- new.env(parent = globalenv())
+  outer$fit_band <- function(x) x * 2
+  env <- new.env(parent = outer)
+  env$fit_band <- "label"
+  deps <- collect_globals(quote(fit_band(3)), env)
+  expect_true(is.function(deps$values$fit_band))
+  expect_length(deps$missing, 0)
+
+  a <- analyze_expr(quote(fit_band(3)), env)
+  deps <- collect_globals(a$free, env, calls = a$calls, vars = a$vars)
+  expect_true(is.function(deps$values$fit_band))
+
+  # Used as a value too: the value is what the expression needs.
+  a <- analyze_expr(quote(fit_band(fit_band)), env)
+  deps <- collect_globals(a$free, env, calls = a$calls, vars = a$vars)
+  expect_equal(deps$values$fit_band, "label")
+})
+
+test_that("a shipped helper's calls skip values of the same name", {
+  outer <- new.env(parent = globalenv())
+  outer$scale_wave <- function(x) x / 10
+  env <- new.env(parent = outer)
+  env$scale_wave <- 5
+  env$band <- function(h) scale_wave(h)
+  environment(env$band) <- env
+  deps <- collect_globals(quote(band(30)), env)
+  expect_true(is.function(environment(deps$values$band)$scale_wave))
+})

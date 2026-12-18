@@ -2,6 +2,10 @@
 
 ## Bug fixes
 
+* A name the expression only calls is looked up as R looks up a function,
+  skipping values of the same name. A session object such as
+  `filter <- "wt"` was shipped in place of `dplyr::filter()`, and the package
+  was not attached on the worker, so the call failed there.
 * A pool started after the last holder released the previous one takes its
   own `everywhere` expression. The first one was kept for the life of the R
   process, so running the app again after editing the preload warned that a
