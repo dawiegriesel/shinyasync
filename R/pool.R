@@ -210,7 +210,7 @@ default_workers <- function() max(1L, available_cores() - 1L)
 new_preload <- function(expr, env) {
   if (is.null(expr)) return(NULL)
   deps <- collect_globals(expr, env)
-  assigned <- local_names(expr)
+  assigned <- local_names(expr, global = TRUE)
   list(
     expr = expr,
     globals = deps$values,

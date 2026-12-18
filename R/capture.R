@@ -346,16 +346,22 @@ assign_root <- function(lhs) {
 
 # Names bound by plain assignment or `for` in `x`, not descending into nested
 # function definitions, which have their own scope. Unlike
-# codetools::findFuncLocals(), `rv$y <- v` does not make `rv` local.
-local_names <- function(x) {
+# codetools::findFuncLocals(), `rv$y <- v` does not make `rv` local. With
+# `global`, as for a preload, which runs at the top of a worker, also the
+# names bound by `<<-` and by assign() with a literal name.
+local_names <- function(x, global = FALSE) {
   out <- character()
   visit <- function(x) {
     if (!is.call(x)) return()
     head <- x[[1]]
     if (identical(head, quote(`function`)) || identical(head, quote(quote))) return()
-    if (is_assign(head) && !identical(head, quote(`<<-`)) && length(x) == 3L &&
-        is.symbol(x[[2]])) {
+    if (is_assign(head) && (global || !identical(head, quote(`<<-`))) &&
+        length(x) == 3L && is.symbol(x[[2]])) {
       out <<- c(out, as.character(x[[2]]))
+    }
+    if (global && identical(head, quote(assign))) {
+      name <- tryCatch(match.call(assign, x)$x, error = function(e) NULL)
+      if (is.character(name) && length(name) == 1L) out <<- c(out, name)
     }
     if (identical(head, quote(`for`)) && length(x) == 4L && is.symbol(x[[2]])) {
       out <<- c(out, as.character(x[[2]]))
