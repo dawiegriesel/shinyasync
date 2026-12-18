@@ -231,3 +231,54 @@ test_that("a task checks for resident names before running", {
   expect_identical(e[[length(e)]], quote(summary(sales)))
   expect_identical(worker_expr(quote(1), character()), quote({ 1 }))
 })
+
+test_that("behind maitred's shared pool, pool_async listens and writes the preload", {
+  skip_on_cran()
+  skip_if(mirai::daemons_set(), "daemons already set")
+  withr::defer(reset_pool())
+  url <- mirai::local_url()
+  preload <- withr::local_tempfile(fileext = ".rds")
+  withr::local_envvar(MAITRED_POOL_URL = url, MAITRED_POOL_PRELOAD = preload)
+  greeting <- "hello"
+
+  s <- shiny::MockShinySession$new()
+  shiny::withReactiveDomain(s, pool_async(workers = 3, everywhere = {
+    msg <- toupper(greeting)
+  }))
+  expect_true(mirai::daemons_set())
+  expect_true(pool_state$maitred)
+  # No local daemons: maitred lends them.
+  expect_equal(mirai::info()[["connections"]], 0L)
+  expect_true(file.exists(preload))
+  p <- readRDS(preload)
+  expect_named(p, c("expr", "globals", "pkgs"))
+  expect_equal(p$globals$greeting, "hello")
+
+  # A daemon set up the way maitred's are: the preload, then dial in.
+  script <- withr::local_tempfile(fileext = ".R")
+  writeLines(c(
+    sprintf("p <- readRDS(%s)", deparse(preload)),
+    "for (nm in names(p$globals)) assign(nm, p$globals[[nm]], envir = globalenv())",
+    "env <- new.env(parent = globalenv()); eval(p$expr, env)",
+    "for (nm in ls(env, all.names = TRUE)) assign(nm, get(nm, envir = env), envir = globalenv())",
+    sprintf("mirai::daemon(%s, dispatcher = TRUE, idletime = 5000, autoexit = NA)", deparse(url))
+  ), script)
+  system2(file.path(R.home("bin"), "Rscript"), script, wait = FALSE)
+
+  # A task that uses the resident name passes the resident check.
+  m <- mirai::mirai(eval(e), e = worker_expr(quote(msg), character(), "msg"))
+  expect_equal(m[], "HELLO")
+
+  # A second preload is not written over the first.
+  expect_false(write_maitred_preload())
+  s$close()
+  expect_false(mirai::daemons_set())
+})
+
+test_that("a pool given its own url ignores maitred", {
+  withr::local_envvar(MAITRED_POOL_URL = "ipc:///tmp/x")
+  expect_false(maitred_shared(list(url = "tcp://127.0.0.1:0")))
+  expect_true(maitred_shared(list()))
+  withr::local_envvar(MAITRED_POOL_URL = "")
+  expect_false(maitred_shared(list()))
+})

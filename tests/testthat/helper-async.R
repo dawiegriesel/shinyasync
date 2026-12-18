@@ -39,5 +39,6 @@ reset_pool <- function() {
   pool_state$owned <- FALSE
   pool_state$refs <- 0L
   pool_state$preload <- NULL
+  pool_state$maitred <- FALSE
   pool_state$shinyasync_holds_pool <- FALSE
 }
