@@ -76,7 +76,12 @@ new_async_task <- function(mode = c("latest", "queue"), label = "shinyasync",
   }
 
   stop_current <- function() {
-    if (inherits(st$current, "mirai")) mirai::stop_mirai(st$current)
+    x <- st$current
+    if (inherits(x, "mirai")) {
+      mirai::stop_mirai(x)
+    } else if (is.function(cancel <- attr(x, "shinyasync_cancel", exact = TRUE))) {
+      cancel()  # a task mirai_async() deferred until its upstream settles
+    }
     st$current <- NULL
   }
 
@@ -138,13 +143,10 @@ new_async_task <- function(mode = c("latest", "queue"), label = "shinyasync",
   settle_mirai <- function(data, inputs) {
     if (!mirai::is_error_value(data)) {
       st$succeed(data, inputs)
-    } else if ("shiny.silent.error" %in% attr(data, "condition.class")) {
-      settle_silent()
-    } else if (mirai::is_mirai_error(data)) {
-      st$fail(task_error(attr(data, "message") %||% as.character(data), data))
-    } else {
-      st$fail(task_error(paste("The task did not complete:", format(data)), data))
+      return(invisible())
     }
+    cond <- mirai_condition(data)
+    if (inherits(cond, "shiny.silent.error")) settle_silent() else st$fail(cond)
   }
 
   # A req() failure in the worker: keep the previous result, like req(). A
@@ -283,6 +285,25 @@ arm_waiter <- function(task, capture) {
     label = paste0(task$label, "$waiter")
   )
   invisible()
+}
+
+# The condition a mirai's error value stands for: a silent error for a req()
+# halt on the worker, otherwise an error carrying the value.
+mirai_condition <- function(data) {
+  if ("shiny.silent.error" %in% attr(data, "condition.class")) {
+    silent_condition()
+  } else if (mirai::is_mirai_error(data)) {
+    task_error(attr(data, "message") %||% as.character(data), data)
+  } else {
+    task_error(paste("The task did not complete:", format(data)), data)
+  }
+}
+
+silent_condition <- function() {
+  structure(
+    class = c("shiny.silent.error", "error", "condition"),
+    list(message = "", call = NULL)
+  )
 }
 
 task_error <- function(message, data = NULL) {

@@ -2,6 +2,13 @@
 
 ## Bug fixes
 
+* `mirai_async()` in an observer gated with `bindEvent()` no longer drops
+  the event while an upstream `reactiveAsync()` it reads is catching up. It
+  returns a promise that sends the task once the upstream settles, as a
+  bound `reactiveAsync()` waits, and a `reactiveValAsync()` holding it
+  reports `"running"` meanwhile. A plain `observe()` still halts and re-runs
+  when the upstream settles. Telling the two apart reads a shiny internal;
+  if that changes, the event is dropped as before.
 * Names a `pool_async(everywhere = )` expression binds with `<<-` or with
   `assign()` and a literal name are resident, like names bound with `<-`.
   Before, a session object of the same name was shipped with every task and
